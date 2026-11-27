@@ -2027,6 +2027,8 @@ bool LensProfParams::operator==(const LensProfParams &other) const
 {
     return lcMode == other.lcMode && lcpFile == other.lcpFile &&
            useCA == other.useCA &&
+           useDist == other.useDist &&
+           useVign == other.useVign &&
            ((lcMode == LcMode::LENSFUNAUTOMATCH || lcMode == LcMode::EXIF) ||
             (lfCameraMake == other.lfCameraMake)) &&
            ((lcMode == LcMode::LENSFUNAUTOMATCH || lcMode == LcMode::EXIF) ||
@@ -3004,7 +3006,7 @@ int ProcParams::save(ProgressListener *pl, bool save_general, KeyFile &keyFile,
 
         // Version
         if (save_general) {
-            keyFile.set_string("Version", "AppVersion", RTVERSION);
+            keyFile.set_string("Version", "AppVersion", ART_VERSION);
             keyFile.set_integer("Version", "Version", PPVERSION);
 
             if (RELEVANT_(general)) {
@@ -4180,7 +4182,7 @@ int ProcParams::load(ProgressListener *pl, bool load_general,
 
         if (load_general) {
             ppVersion = PPVERSION;
-            appVersion = RTVERSION;
+            appVersion = ART_VERSION;
 
             if (keyFile.has_group("Version")) {
                 if (keyFile.has_key("Version", "AppVersion")) {
@@ -4275,16 +4277,20 @@ int ProcParams::load(ProgressListener *pl, bool load_general,
                                   exposure.expcomp);
                 assignFromKeyfile(keyFile, "Exposure", "Black", exposure.black);
                 if (ppVersion >= 1000) {
+                    // (a partial profile that does not mention the mode
+                    // leaves it as it is)
                     Glib::ustring hr;
-                    assignFromKeyfile(keyFile, "Exposure", "HLRecovery", hr);
-                    if (hr == "Blend") {
-                        exposure.hrmode = ExposureParams::HR_BLEND;
-                    } else if (hr == "Color") {
-                        exposure.hrmode = ExposureParams::HR_COLOR;
-                    } else if (hr == "ColorBlend" || hr == "Balanced") {
-                        exposure.hrmode = ExposureParams::HR_COLORSOFT;
-                    } else {
-                        exposure.hrmode = ExposureParams::HR_OFF;
+                    if (assignFromKeyfile(keyFile, "Exposure", "HLRecovery",
+                                          hr)) {
+                        if (hr == "Blend") {
+                            exposure.hrmode = ExposureParams::HR_BLEND;
+                        } else if (hr == "Color") {
+                            exposure.hrmode = ExposureParams::HR_COLOR;
+                        } else if (hr == "ColorBlend" || hr == "Balanced") {
+                            exposure.hrmode = ExposureParams::HR_COLORSOFT;
+                        } else {
+                            exposure.hrmode = ExposureParams::HR_OFF;
+                        }
                     }
                 } else {
                     bool en = false;
@@ -6587,7 +6593,7 @@ int ProcParamsWithSnapshots::save(ProgressListener *pl,
     try {
         KeyFile keyfile;
 
-        keyfile.set_string("Version", "AppVersion", RTVERSION);
+        keyfile.set_string("Version", "AppVersion", ART_VERSION);
         keyfile.set_integer("Version", "Version", PPVERSION);
         if (master.rank >= 0) {
             saveToKeyfile("General", "Rank", master.rank, keyfile);

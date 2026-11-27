@@ -478,6 +478,21 @@ public:
     virtual void setListener(DetailedCropListener *il) {}
     /** Destroys the crop. */
     virtual void destroy() {}
+    /** If true, the image given to the listener as `imgtrue` is in sRGB
+     * (relative colorimetric, with black point compensation), whatever the
+     * output profile of the processing parameters, the working profile and
+     * the settings of the histogram or of the monitor say. Used for rendering
+     * images for other programs, which must not depend on the configuration. */
+    virtual void setSRGBOutput(bool yes) {}
+    /** If true, the crop is meant to be kept and updated over and over (e.g.
+     * a preview rendered on request) instead of being created for a single
+     * update.  The processor then tells it what changed in the meantime, even
+     * if it has no listener, and fullUpdate() redoes only what depends on
+     * those changes (and what changed in the window); the first one still
+     * does everything.  The window must be given by the listener. */
+    virtual void setIncremental(bool yes) {}
+    /** Waits until the update in progress (if any) is over. */
+    virtual void waitIdle() {}
 };
 
 enum GamutCheck { GAMUT_CHECK_OFF, GAMUT_CHECK_OUTPUT, GAMUT_CHECK_MONITOR };
@@ -565,6 +580,9 @@ public:
     virtual bool getAutoWB(ColorTemp &out, double equal) = 0;
     virtual void getCamWB(ColorTemp &out) = 0;
     virtual void getSpotWB(int x, int y, int rectSize, ColorTemp &out) = 0;
+    /** Like getSpotWB, for the rectangle of size w x h whose top left corner
+     * is (x, y); all in full-image coordinates (see getFullWidth()). */
+    virtual void getSpotWBRect(int x, int y, int w, int h, ColorTemp &out) = 0;
 
     virtual void getAutoCrop(double ratio, int &x, int &y, int &w, int &h) = 0;
 

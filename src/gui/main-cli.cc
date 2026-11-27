@@ -32,18 +32,19 @@
 #include "../engine/settings.h"
 #include "../utils/config.h"
 #include "extprog.h"
+#include "../engine/exporter.h"
 #include "fastexport.h"
 #include "makeicc.h"
 #include "options.h"
 #include "../utils/pathutils.h"
 #include "printhelp.h"
-#include "rtimage.h"
+#include "bootstrap.h"
+#include "../engine/remote/servermode.h"
 #include "soundman.h"
 #include "../utils/version.h"
 #include <cstdlib>
 #include <cstring>
 #include <giomm.h>
-#include <gtkmm.h>
 #include <iostream>
 #include <locale.h>
 #include <tiffio.h>
@@ -127,7 +128,7 @@ int processLineParams(int argc, char **argv);
 
 void printVersion()
 {
-    std::cout << RTNAME << ", version " << RTVERSION << ", command line."
+    std::cout << ART_NAME << ", version " << ART_VERSION << ", command line."
               << std::endl;
 }
 
@@ -163,6 +164,10 @@ int check_lut(int argc, char **argv)
 } } // namespace art::gui
 
 using namespace art::gui;
+using art::engine::ExportOptions;
+using art::engine::applyExportProfile;
+using art::engine::runExportJob;
+namespace servermode = art::engine::servermode;
 
 int main(int argc, char **argv)
 {
@@ -183,6 +188,21 @@ int main(int argc, char **argv)
         return ART_makeicc_main(std::cout, args);
     } else if (argc > 1 && strcmp(argv[1], "--check-lut") == 0) {
         return check_lut(argc, argv);
+    }
+
+    // the server mode: `--cmd` is a thin client that needs no initialisation
+    // at all, `--server` starts the engine below
+    servermode::Options server_opts;
+    {
+        std::string err;
+        if (servermode::parseArgs(argc, argv, server_opts, err)) {
+            if (server_opts.mode == servermode::Options::CLIENT) {
+                return servermode::runClient(server_opts);
+            }
+        } else if (!err.empty()) {
+            std::cerr << "ART-cli: error: " << err << std::endl;
+            return 1;
+        }
     }
 
     Gio::init();
@@ -224,87 +244,19 @@ int main(int argc, char **argv)
     bool quickstart = p.first;
     int verbose = p.second;
 
-    phase("main");
-    try {
-        Options::load(quickstart, verbose);
-    } catch (Options::Error &e) {
-        std::cerr << std::endl << "Error:" << e.get_msg() << std::endl;
-        return -2;
-    }
-    phase("options loaded");
-
-    if (options.is_defProfRawMissing()) {
-        options.defProfRaw = Options::DEFPROFILE_RAW;
-        std::cerr << std::endl
-                  << "The default profile for raw photos could not be found or "
-                     "is not set."
-                  << std::endl
-                  << "Please check your profiles' directory, it may be missing "
-                     "or damaged."
-                  << std::endl
-                  << "\"" << Options::DEFPROFILE_RAW
-                  << "\" will be used instead." << std::endl
-                  << std::endl;
-    }
-    if (options.is_bundledDefProfRawMissing()) {
-        std::cerr << std::endl
-                  << "The bundled profile \"" << options.defProfRaw
-                  << "\" could not be found!" << std::endl
-                  << "Your installation could be damaged." << std::endl
-                  << "Default internal values will be used instead."
-                  << std::endl
-                  << std::endl;
-        options.defProfRaw = Options::DEFPROFILE_INTERNAL;
-    }
-
-    if (options.is_defProfImgMissing()) {
-        options.defProfImg = Options::DEFPROFILE_IMG;
-        std::cerr << std::endl
-                  << "The default profile for non-raw photos could not be "
-                     "found or is not set."
-                  << std::endl
-                  << "Please check your profiles' directory, it may be missing "
-                     "or damaged."
-                  << std::endl
-                  << "\"" << Options::DEFPROFILE_IMG
-                  << "\" will be used instead." << std::endl
-                  << std::endl;
-    }
-    if (options.is_bundledDefProfImgMissing()) {
-        std::cerr << std::endl
-                  << "The bundled profile " << options.defProfImg
-                  << " could not be found!" << std::endl
-                  << "Your installation could be damaged." << std::endl
-                  << "Default internal values will be used instead."
-                  << std::endl
-                  << std::endl;
-        options.defProfImg = Options::DEFPROFILE_INTERNAL;
-    }
-
-    TIFFSetWarningHandler(nullptr); // avoid annoying message boxes
-
-#ifndef WIN32
-
-    // Move the old path to the new one if the new does not exist
-    if (Glib::file_test(Glib::build_filename(options.user_config_dir, "cache"),
-                        Glib::FILE_TEST_IS_DIR) &&
-        !Glib::file_test(options.cacheBaseDir, Glib::FILE_TEST_IS_DIR)) {
-        if (g_rename(
-                Glib::build_filename(options.user_config_dir, "cache").c_str(),
-                options.cacheBaseDir.c_str()) == -1) {
-            std::cout << "g_rename "
-                      << Glib::build_filename(options.user_config_dir, "cache")
-                             .c_str()
-                      << " => " << options.cacheBaseDir.c_str() << " failed."
-                      << std::endl;
+    {
+        const int rc = bootstrap::init(quickstart, verbose, nullptr, phase);
+        if (rc != 0) {
+            return rc;
         }
     }
 
-#endif
-
     int ret = 0;
 
-    if (argc > 1) {
+    if (server_opts.mode == servermode::Options::SERVER) {
+        server_opts.hooks = bootstrap::editSessionHooks();
+        ret = servermode::runServer(server_opts, verbose);
+    } else if (argc > 1) {
         ret = processLineParams(argc, argv);
     } else {
         printVersion();
@@ -1103,11 +1055,15 @@ int processLineParams(int argc, char **argv)
             continue;
         }
 
-        auto p =
-            art::engine::ImageIOManager::getInstance()->getSaveProfile(outputType);
-        if (p) {
-            p->applyTo(currentParams);
-        }
+        ExportOptions xopts;
+        xopts.format = outputType;
+        xopts.jpegQuality = compression;
+        xopts.jpegSubSamp = subsampling;
+        xopts.bits = bits;
+        xopts.isFloat = isFloat;
+        xopts.tiffUncompressed = (compression == 0);
+        xopts.fast = fast_export;
+        applyExportProfile(currentParams, xopts);
 
         if (rawPreprocess) {
             if (!isRaw) {
@@ -1140,35 +1096,17 @@ int processLineParams(int argc, char **argv)
             continue;
         }
 
-        // Process image
+        // Process the image and save it to disk
         phase("job ready");
-        art::engine::IImagefloat *resultImage =
-            art::engine::processImage(job, errorCode, pl);
-        phase("processImage done");
+        int ow = 0, oh = 0;
+        errorCode = runExportJob(job, xopts, outputFile, pl, ow, oh);
+        phase("processImage and save done");
 
-        if (!resultImage) {
+        if (errorCode == 1) {
             errors++;
             cpl.error(
                 Glib::ustring::compose("failure in processing: %1", inputFile));
-            art::engine::ProcessingJob::destroy(job);
             continue;
-        }
-
-        // save image to disk
-        if (outputType == "jpg") {
-            errorCode =
-                resultImage->saveAsJPEG(outputFile, compression, subsampling);
-        } else if (outputType == "tif") {
-            errorCode = resultImage->saveAsTIFF(outputFile, bits, isFloat,
-                                                compression == 0);
-        } else if (outputType == "png") {
-            errorCode = resultImage->saveAsPNG(outputFile, bits);
-        } else {
-            errorCode = art::engine::ImageIOManager::getInstance()->save(
-                            resultImage, outputType, outputFile, nullptr)
-                            ? 0
-                            : 1;
-            // errorCode = resultImage->saveToFile(outputFile);
         }
 
         phase("saved");
@@ -1188,7 +1126,6 @@ int processLineParams(int argc, char **argv)
         }
 
         ii->decreaseRef();
-        resultImage->free();
     }
 
     if (progress) {

@@ -29,9 +29,11 @@
 #include "improcfun.h"
 #include "procevents.h"
 #include "rtengine.h"
+#include "stagecache.h"
 
 #include <atomic>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 
 namespace art { namespace engine {
@@ -61,8 +63,9 @@ protected:
     Imagefloat *orig_prev;
     Imagefloat *oprevi;
     Imagefloat *spotprev;
-    Imagefloat *bufs_[3];
-    std::array<bool, 4> pipeline_stop_;
+    // the images after the steps of STAGE_1..STAGE_3, see StageCache
+    std::unique_ptr<StageCache> stages_;
+    bool stage0_stop_;
 
     Imagefloat
         *drcomp_11_dcrop_cache; // global cache for dynamicRangeCompression used
@@ -242,6 +245,7 @@ public:
     bool getAutoWB(ColorTemp &out, double equal) override;
     void getCamWB(ColorTemp &out) override;
     void getSpotWB(int x, int y, int rectSize, ColorTemp &out) override;
+    void getSpotWBRect(int x, int y, int w, int h, ColorTemp &out) override;
     void getAutoCrop(double ratio, int &x, int &y, int &w, int &h) override;
     bool getHighQualComputed() override;
     void setHighQualComputed() override;
